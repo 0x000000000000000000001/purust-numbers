@@ -38,27 +38,71 @@ pub fn Data_Number_sqrt(a0: f64) -> f64 { a0.sqrt() }
 pub fn Data_Number_tan(a0: f64) -> f64 { a0.tan() }
 pub fn Data_Number_trunc(a0: f64) -> f64 { a0.trunc() }
 
+#[inline]
+pub fn Data_Number_fromString_fast(s: &str) -> Option<f64> {
+    const POW10: [f64; 16] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
+        1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+    ];
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut i = 0;
+    let negative = match bytes[0] {
+        b'-' => { i = 1; true }
+        b'+' => { i = 1; false }
+        _ => false,
+    };
+    let mut mant: u64 = 0;
+    let mut digits: usize = 0;
+    let mut frac: usize = 0;
+    let mut seen_dot = false;
+    let mut fast_ok = true;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_digit() {
+            digits += 1;
+            if digits > 15 {
+                fast_ok = false;
+                break;
+            }
+            mant = mant * 10 + (b - b'0') as u64;
+            if seen_dot {
+                frac += 1;
+            }
+        } else if b == b'.' && !seen_dot {
+            seen_dot = true;
+        } else {
+            fast_ok = false;
+            break;
+        }
+        i += 1;
+    }
+    if fast_ok && digits > 0 {
+        let val = if frac == 0 { mant as f64 } else { (mant as f64) / POW10[frac] };
+        return Some(if negative { -val } else { val });
+    }
+    match s.parse::<f64>() {
+        Ok(parsed) if parsed.is_finite() => Some(parsed),
+        _ => None,
+    }
+}
+
 pub fn Data_Number_fromStringImpl() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Shared(std::rc::Rc::new(move |mut str_val: crate::UnknownType| -> crate::UnknownType {
-        let str_c1 = str_val.clone();
-        crate::Value::Func1(purust_core::Func1::Shared(std::rc::Rc::new(move |mut isFinite: crate::UnknownType| -> crate::UnknownType {
-            let str_c2 = str_c1.clone();
-            let isF_c1 = isFinite.clone();
-            crate::Value::Func1(purust_core::Func1::Shared(std::rc::Rc::new(move |mut just: crate::UnknownType| -> crate::UnknownType {
-                let str_c3 = str_c2.clone();
-                let isF_c2 = isF_c1.clone();
-                let just_c1 = just.clone();
-                crate::Value::Func1(purust_core::Func1::Shared(std::rc::Rc::new(move |mut nothing: crate::UnknownType| -> crate::UnknownType {
-                    if let Ok(parsed) = str_c3.unwrap_string().parse::<f64>() {
-                        let num = crate::mk_number(parsed);
-                        let is_fin = isF_c2.unwrap_func1()(num.clone());
-                        if is_fin.unwrap_bool() {
-                            return just_c1.unwrap_func1()(num);
-                        }
-                    }
-                    nothing.clone()
-                })))
-            })))
-        })))
-    })))
+    crate::Value::Func4(purust_core::Func4::Static(|str_val: crate::UnknownType, is_finite: crate::UnknownType, just: crate::UnknownType, nothing: crate::UnknownType| -> crate::UnknownType {
+        let s = str_val.unwrap_string_ref();
+        if let Some(parsed) = Data_Number_fromString_fast(s) {
+            let num = crate::mk_number(parsed);
+            if is_finite.unwrap_func1()(num.clone()).unwrap_bool() {
+                return just.unwrap_func1()(num);
+            }
+        } else if let Ok(parsed) = s.parse::<f64>() {
+            let num = crate::mk_number(parsed);
+            if is_finite.unwrap_func1()(num.clone()).unwrap_bool() {
+                return just.unwrap_func1()(num);
+            }
+        }
+        nothing
+    }))
 }
